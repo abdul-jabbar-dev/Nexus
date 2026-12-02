@@ -90,6 +90,20 @@ export class DiscoveryManager {
     }
   }
 
+  reset(): void {
+    this.stop();
+    this.resolver.clear();
+    this.update({
+      status: 'idle',
+      bleStatus: 'idle',
+      bleMessage: null,
+      lanStatus: 'idle',
+      lanMessage: null,
+      devices: [],
+      lastUpdatedAt: null,
+    });
+  }
+
   private async startBleDiscovery(timeoutMs: number): Promise<void> {
     try {
       await this.bleScanner.startScan({

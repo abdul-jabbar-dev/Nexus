@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -7,14 +7,21 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useDeviceStore } from '../data/DeviceRepository';
 import { DiscoveryStatus } from '../components/DiscoveryStatus';
+import { RootStackParamList } from '../navigation/types';
 import { getContractBlockers } from '../protocol/firmwareContract';
 import { DiscoveredDevice } from '../types/device';
 import { openAppPermissionSettings } from '../utils/permissions';
 import { colors } from '../theme/colors';
 
+type Nav = NativeStackNavigationProp<RootStackParamList, 'ConnectCompanion'>;
+
 export default function ConnectCompanionScreen() {
+  const navigation = useNavigation<Nav>();
+  const [connectingKey, setConnectingKey] = useState<string | null>(null);
   const {
     discovery,
     permissionBlocked,
@@ -27,19 +34,33 @@ export default function ConnectCompanionScreen() {
 
   const blockers = getContractBlockers();
 
-  useEffect(() => {
-    void refreshDiscovery();
-    return () => {
-      stopDiscovery();
-    };
-  }, [refreshDiscovery, stopDiscovery]);
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setTimeout(() => {
+        void refreshDiscovery();
+      }, 350);
+
+      return () => {
+        clearTimeout(timer);
+        stopDiscovery();
+      };
+    }, [refreshDiscovery, stopDiscovery]),
+  );
 
   async function handleConnect(item: DiscoveredDevice) {
+    if (connectingKey !== null) return;
     clearError();
+    setConnectingKey(item.key);
     try {
       await connectDiscoveredDevice(item);
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'MainTabs' }],
+      });
     } catch {
       // Error surfaced via store.lastError
+    } finally {
+      setConnectingKey(null);
     }
   }
 
@@ -101,25 +122,36 @@ export default function ConnectCompanionScreen() {
         data={discovery.devices}
         keyExtractor={(d) => d.key}
         contentContainerStyle={styles.listContent}
-        renderItem={({ item }) => (
-          <View style={styles.deviceCard}>
-            <View style={styles.deviceInfo}>
-              <Text style={styles.deviceName}>{item.displayName}</Text>
-              <Text style={styles.deviceMeta}>
-                ID: {item.verifiedDeviceId ?? 'Unverified'}
-              </Text>
-              <Text style={styles.deviceMeta}>
-                BLE: {item.sources.ble ? 'Available' : 'Not discovered'}
-                {item.ble?.rssi != null ? ` (${item.ble.rssi} dBm)` : ''}
-                {'  •  '}
-                LAN: {item.sources.lan ? 'Available' : 'Not discovered'}
-              </Text>
+        renderItem={({ item }) => {
+          const isConnecting = connectingKey === item.key;
+          return (
+            <View style={styles.deviceCard}>
+              <View style={styles.deviceInfo}>
+                <Text style={styles.deviceName}>{item.displayName}</Text>
+                <Text style={styles.deviceMeta}>
+                  ID: {item.verifiedDeviceId ?? 'Unverified'}
+                </Text>
+                <Text style={styles.deviceMeta}>
+                  BLE: {item.sources.ble ? 'Available' : 'Not discovered'}
+                  {item.ble?.rssi != null ? ` (${item.ble.rssi} dBm)` : ''}
+                  {'  •  '}
+                  LAN: {item.sources.lan ? 'Available' : 'Not discovered'}
+                </Text>
+              </View>
+              <Pressable
+                style={[styles.connectBtn, connectingKey !== null && styles.connectBtnDisabled]}
+                onPress={() => void handleConnect(item)}
+                disabled={connectingKey !== null}
+              >
+                {isConnecting ? (
+                  <ActivityIndicator size="small" color={colors.onAccent} />
+                ) : (
+                  <Text style={styles.connectBtnText}>Connect</Text>
+                )}
+              </Pressable>
             </View>
-            <Pressable style={styles.connectBtn} onPress={() => void handleConnect(item)}>
-              <Text style={styles.connectBtnText}>Connect</Text>
-            </Pressable>
-          </View>
-        )}
+          );
+        }}
         ListEmptyComponent={
           <View style={styles.emptyBox}>
             <Text style={styles.emptyText}>
@@ -157,7 +189,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   blockerTitle: { color: colors.warn, fontWeight: '700', fontSize: 13 },
-  blockerText: { color: colors.textMuted, fontSize: 12 },
+  blockerText: { color: '#F5E6C8', fontSize: 12 },
   errorBox: {
     backgroundColor: '#2E161B',
     borderRadius: 14,
@@ -166,8 +198,8 @@ const styles = StyleSheet.create({
     borderColor: colors.danger,
     gap: 8,
   },
-  errorTitle: { color: colors.danger, fontWeight: '700', fontSize: 13 },
-  errorText: { color: colors.text, fontSize: 12 },
+  errorTitle: { color: '#FF8A8A', fontWeight: '700', fontSize: 13 },
+  errorText: { color: '#FFFFFF', fontSize: 12 },
   errorActions: { flexDirection: 'row', gap: 10 },
   secondaryBtn: {
     backgroundColor: colors.surface,
@@ -195,7 +227,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 12,
+    minWidth: 82,
+    alignItems: 'center',
   },
+  connectBtnDisabled: { opacity: 0.7 },
   connectBtnText: { color: colors.onAccent, fontWeight: '700', fontSize: 13 },
   emptyBox: {
     backgroundColor: colors.surface,

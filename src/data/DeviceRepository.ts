@@ -16,7 +16,15 @@ import {
 } from './DeviceStorage';
 import { EventEnvelope, isOk } from '../protocol/envelope';
 import { isBleContractVerified, isLanContractVerified } from '../protocol/firmwareContract';
-import { CachedDeviceConfiguration, ExpressionName } from '../types/configuration';
+import { parseDeviceInfoPayload } from '../protocol/validators';
+import {
+  CachedDeviceConfiguration,
+  EMPTY_CACHED_CONFIGURATION,
+  ExpressionName,
+  FacePreset,
+  GestureProfile,
+  HardwareSettings,
+} from '../types/configuration';
 import { DeviceConnectionSnapshot } from '../types/connection';
 import { DiscoveredDevice, SavedDeviceRecord } from '../types/device';
 import { requestBlePermissions } from '../utils/permissions';
@@ -39,7 +47,7 @@ interface DeviceRepositoryState {
   hydrate: () => Promise<void>;
   refreshDiscovery: () => Promise<void>;
   stopDiscovery: () => void;
-  connectDiscoveredDevice: (device: DiscoveredDevice) => Promise<void>;
+  connectDiscoveredDevice: (device: DiscoveredDevice) => Promise<SavedDeviceRecord>;
   selectDevice: (deviceId: string) => Promise<void>;
   renameDevice: (deviceId: string, displayName: string) => Promise<void>;
   reconnectDevice: (deviceId: string) => Promise<void>;
@@ -47,6 +55,10 @@ interface DeviceRepositoryState {
   forgetDevice: (deviceId: string) => Promise<void>;
   setExpression: (name: ExpressionName) => Promise<void>;
   setPersonality: (id: string) => Promise<void>;
+  setFacePreset: (preset: FacePreset) => Promise<void>;
+  sendInstantMessage: (text: string) => Promise<void>;
+  updateHardwareSettings: (settings: HardwareSettings) => Promise<void>;
+  setGestureProfile: (profile: GestureProfile) => Promise<void>;
   setGestureMapping: (gesture: string, action: string) => Promise<void>;
   clearError: () => void;
   onAppForeground: () => Promise<void>;
@@ -152,20 +164,111 @@ export const useDeviceStore = create<DeviceRepositoryState>((set, get) => ({
 
   connectDiscoveredDevice: async (candidate) => {
     set({ lastError: null });
-    if (candidate.sources.ble && !isBleContractVerified()) {
-      const msg =
-        'Pairing blocked: ESP32 BLE GATT UUIDs and authentication contract are not yet verified.';
-      set({ lastError: msg });
-      throw new Error(msg);
+
+    if (candidate.sources.ble) {
+      if (!isBleContractVerified()) {
+        const msg =
+          'Pairing blocked: ESP32 BLE GATT UUIDs and authentication contract are not yet verified.';
+        set({ lastError: msg });
+        throw new Error(msg);
+      }
+
+      const peripheralId = candidate.ble?.peripheralId;
+      if (!peripheralId) {
+        const msg = 'Missing BLE peripheral ID for selected device.';
+        set({ lastError: msg });
+        throw new Error(msg);
+      }
+
+      discoveryManager.stop();
+      const tempMgr = new ConnectionManager(`pending:${peripheralId}`);
+
+      try {
+        await tempMgr.connectBle(peripheralId);
+
+        let rawInfo: unknown = null;
+        try {
+          const res = await tempMgr.sendCommand('device.info', {});
+          if (isOk(res)) {
+            rawInfo = res.p;
+          }
+        } catch {
+          // Fallback to reading CHAR_DEVICE_INFO directly below.
+        }
+
+        if (rawInfo === null) {
+          rawInfo = await tempMgr.readBleDeviceInfo();
+        }
+
+        const info = parseDeviceInfoPayload(rawInfo);
+        const now = Date.now();
+        const existing = get().devices[info.deviceId];
+
+        const record: SavedDeviceRecord = {
+          deviceId: info.deviceId,
+          deviceName: info.deviceName,
+          displayName: existing?.displayName ?? info.deviceName,
+          model: info.model ?? existing?.model ?? null,
+          firmwareVersion: info.firmwareVersion ?? existing?.firmwareVersion ?? null,
+          hardwareVersion: info.hardwareVersion ?? existing?.hardwareVersion ?? null,
+          pairedAt: existing?.pairedAt ?? now,
+          lastConnectedAt: now,
+          lastSeenAt: now,
+          saved: true,
+          preferredTransport: existing?.preferredTransport ?? 'auto',
+          bleMetadata: {
+            peripheralId,
+            advertisedName: candidate.ble?.advertisedName ?? info.deviceName,
+            rssi: candidate.ble?.rssi ?? null,
+            lastSeenAt: now,
+          },
+          lanMetadata: existing?.lanMetadata ?? null,
+          capabilities: info.capabilities,
+          cachedConfig: existing?.cachedConfig ?? {
+            ...EMPTY_CACHED_CONFIGURATION,
+            syncedAt: now,
+          },
+        };
+
+        managerUnsubs.get(info.deviceId)?.();
+        managerUnsubs.delete(info.deviceId);
+        await connectionPool.register(info.deviceId, tempMgr);
+        ensureManagerBound(info.deviceId);
+
+        const nextDevices = {
+          ...get().devices,
+          [info.deviceId]: record,
+        };
+
+        set({
+          devices: nextDevices,
+          connections: {
+            ...get().connections,
+            [info.deviceId]: tempMgr.getSnapshot(),
+          },
+          selectedDeviceId: info.deviceId,
+          lastError: null,
+        });
+
+        await saveDeviceRegistry(nextDevices);
+        await saveSelectedDeviceId(info.deviceId);
+        return record;
+      } catch (err) {
+        await tempMgr.dispose().catch(() => undefined);
+        const msg = err instanceof Error ? err.message : 'Failed to connect and verify NEXUS device.';
+        set({ lastError: msg });
+        throw err instanceof Error ? err : new Error(msg);
+      }
     }
-    if (!candidate.sources.ble && candidate.sources.lan && !isLanContractVerified()) {
+
+    if (candidate.sources.lan && !isLanContractVerified()) {
       const msg =
         'Connection blocked: ESP32 LAN HTTP/HMAC contract is not yet verified.';
       set({ lastError: msg });
       throw new Error(msg);
     }
-    const msg =
-      'Pairing blocked: verified firmware identity and authentication handshake are required before saving a device.';
+
+    const msg = 'No supported transport available for the selected device.';
     set({ lastError: msg });
     throw new Error(msg);
   },
@@ -241,6 +344,8 @@ export const useDeviceStore = create<DeviceRepositoryState>((set, get) => ({
     managerUnsubs.delete(deviceId);
     await connectionPool.remove(deviceId);
     await removeDeviceCredentials(deviceId).catch(() => undefined);
+    discoveryManager.stop();
+    discoveryManager.reset();
 
     const nextDevices = { ...get().devices };
     delete nextDevices[deviceId];
@@ -265,24 +370,38 @@ export const useDeviceStore = create<DeviceRepositoryState>((set, get) => ({
     if (!deviceId) {
       throw new Error('No active NEXUS device selected.');
     }
+    const existing = get().devices[deviceId];
+    const prevConfig = existing?.cachedConfig;
     const mgr = ensureManagerBound(deviceId);
-    set({ pendingCommand: true, lastError: null });
-    try {
-      const res = await mgr.sendCommand('expression.set', { name });
-      if (!isOk(res)) {
-        throw new Error(res.err.msg);
-      }
-      const existing = get().devices[deviceId];
-      if (existing) {
-        const nextDevices = {
+
+    if (existing) {
+      set({
+        devices: {
           ...get().devices,
           [deviceId]: {
             ...existing,
-            cachedConfig: {
-              ...existing.cachedConfig,
-              expression: name,
-              syncedAt: Date.now(),
-            },
+            cachedConfig: { ...existing.cachedConfig, expression: name },
+          },
+        },
+        pendingCommand: true,
+        lastError: null,
+      });
+    } else {
+      set({ pendingCommand: true, lastError: null });
+    }
+
+    try {
+      const res = await mgr.sendCommand('expression.set', { expression: name.toUpperCase() });
+      if (!isOk(res)) {
+        throw new Error(res.err.msg);
+      }
+      const current = get().devices[deviceId];
+      if (current) {
+        const nextDevices = {
+          ...get().devices,
+          [deviceId]: {
+            ...current,
+            cachedConfig: { ...current.cachedConfig, expression: name, syncedAt: Date.now() },
           },
         };
         set({ devices: nextDevices });
@@ -290,7 +409,15 @@ export const useDeviceStore = create<DeviceRepositoryState>((set, get) => ({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to update expression';
-      set({ lastError: msg });
+      const current = get().devices[deviceId];
+      if (current && prevConfig) {
+        set({
+          devices: { ...get().devices, [deviceId]: { ...current, cachedConfig: prevConfig } },
+          lastError: msg,
+        });
+      } else {
+        set({ lastError: msg });
+      }
       throw err;
     } finally {
       set({ pendingCommand: false });
@@ -302,22 +429,41 @@ export const useDeviceStore = create<DeviceRepositoryState>((set, get) => ({
     if (!deviceId) {
       throw new Error('No active NEXUS device selected.');
     }
+    const normalized = id.toUpperCase();
+    const existing = get().devices[deviceId];
+    const prevConfig = existing?.cachedConfig;
     const mgr = ensureManagerBound(deviceId);
-    set({ pendingCommand: true, lastError: null });
-    try {
-      const res = await mgr.sendCommand('personality.set', { id });
-      if (!isOk(res)) {
-        throw new Error(res.err.msg);
-      }
-      const existing = get().devices[deviceId];
-      if (existing) {
-        const nextDevices = {
+
+    if (existing) {
+      set({
+        devices: {
           ...get().devices,
           [deviceId]: {
             ...existing,
+            cachedConfig: { ...existing.cachedConfig, personalityId: normalized },
+          },
+        },
+        pendingCommand: true,
+        lastError: null,
+      });
+    } else {
+      set({ pendingCommand: true, lastError: null });
+    }
+
+    try {
+      const res = await mgr.sendCommand('personality.set', { personality: normalized });
+      if (!isOk(res)) {
+        throw new Error(res.err.msg);
+      }
+      const current = get().devices[deviceId];
+      if (current) {
+        const nextDevices = {
+          ...get().devices,
+          [deviceId]: {
+            ...current,
             cachedConfig: {
-              ...existing.cachedConfig,
-              personalityId: id,
+              ...current.cachedConfig,
+              personalityId: normalized,
               syncedAt: Date.now(),
             },
           },
@@ -327,7 +473,228 @@ export const useDeviceStore = create<DeviceRepositoryState>((set, get) => ({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to update personality';
+      const current = get().devices[deviceId];
+      if (current && prevConfig) {
+        set({
+          devices: { ...get().devices, [deviceId]: { ...current, cachedConfig: prevConfig } },
+          lastError: msg,
+        });
+      } else {
+        set({ lastError: msg });
+      }
+      throw err;
+    } finally {
+      set({ pendingCommand: false });
+    }
+  },
+
+  setFacePreset: async (preset) => {
+    const deviceId = get().selectedDeviceId;
+    if (!deviceId) {
+      throw new Error('No active NEXUS device selected.');
+    }
+    const normalized = preset.toUpperCase() as FacePreset;
+    const existing = get().devices[deviceId];
+    const prevConfig = existing?.cachedConfig;
+    const mgr = ensureManagerBound(deviceId);
+
+    if (existing) {
+      set({
+        devices: {
+          ...get().devices,
+          [deviceId]: {
+            ...existing,
+            cachedConfig: { ...existing.cachedConfig, facePreset: normalized },
+          },
+        },
+        pendingCommand: true,
+        lastError: null,
+      });
+    } else {
+      set({ pendingCommand: true, lastError: null });
+    }
+
+    try {
+      const res = await mgr.sendCommand('preset.set', { preset: normalized });
+      if (!isOk(res)) {
+        throw new Error(res.err.msg);
+      }
+      const current = get().devices[deviceId];
+      if (current) {
+        const nextDevices = {
+          ...get().devices,
+          [deviceId]: {
+            ...current,
+            cachedConfig: { ...current.cachedConfig, facePreset: normalized, syncedAt: Date.now() },
+          },
+        };
+        set({ devices: nextDevices });
+        await saveDeviceRegistry(nextDevices);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update face preset';
+      const current = get().devices[deviceId];
+      if (current && prevConfig) {
+        set({
+          devices: { ...get().devices, [deviceId]: { ...current, cachedConfig: prevConfig } },
+          lastError: msg,
+        });
+      } else {
+        set({ lastError: msg });
+      }
+      throw err;
+    } finally {
+      set({ pendingCommand: false });
+    }
+  },
+
+  sendInstantMessage: async (text) => {
+    const deviceId = get().selectedDeviceId;
+    if (!deviceId) {
+      throw new Error('No active NEXUS device selected.');
+    }
+    const trimmed = text.trim().slice(0, 64);
+    if (!trimmed) {
+      const msg = 'Message cannot be empty.';
       set({ lastError: msg });
+      throw new Error(msg);
+    }
+    const mgr = ensureManagerBound(deviceId);
+    set({ pendingCommand: true, lastError: null });
+    try {
+      const res = await mgr.sendCommand('message.send', { text: trimmed });
+      if (!isOk(res)) {
+        throw new Error(res.err.msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send message';
+      set({ lastError: msg });
+      throw err;
+    } finally {
+      set({ pendingCommand: false });
+    }
+  },
+
+  updateHardwareSettings: async (settings) => {
+    const deviceId = get().selectedDeviceId;
+    if (!deviceId) {
+      throw new Error('No active NEXUS device selected.');
+    }
+    const existing = get().devices[deviceId];
+    const prevConfig = existing?.cachedConfig;
+    const mgr = ensureManagerBound(deviceId);
+
+    if (existing) {
+      set({
+        devices: {
+          ...get().devices,
+          [deviceId]: {
+            ...existing,
+            cachedConfig: {
+              ...existing.cachedConfig,
+              ...(settings.awake !== undefined ? { awake: settings.awake } : {}),
+              ...(settings.brightness !== undefined ? { brightness: settings.brightness } : {}),
+              ...(settings.nightMode !== undefined ? { nightMode: settings.nightMode } : {}),
+              ...(settings.autoPanelRotate !== undefined
+                ? { autoPanelRotate: settings.autoPanelRotate }
+                : {}),
+            },
+          },
+        },
+        pendingCommand: true,
+        lastError: null,
+      });
+    } else {
+      set({ pendingCommand: true, lastError: null });
+    }
+
+    try {
+      const res = await mgr.sendCommand('settings.set', settings);
+      if (!isOk(res)) {
+        throw new Error(res.err.msg);
+      }
+      const current = get().devices[deviceId];
+      if (current) {
+        const nextDevices = {
+          ...get().devices,
+          [deviceId]: {
+            ...current,
+            cachedConfig: { ...current.cachedConfig, syncedAt: Date.now() },
+          },
+        };
+        set({ devices: nextDevices });
+        await saveDeviceRegistry(nextDevices);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update hardware settings';
+      const current = get().devices[deviceId];
+      if (current && prevConfig) {
+        set({
+          devices: { ...get().devices, [deviceId]: { ...current, cachedConfig: prevConfig } },
+          lastError: msg,
+        });
+      } else {
+        set({ lastError: msg });
+      }
+      throw err;
+    } finally {
+      set({ pendingCommand: false });
+    }
+  },
+
+  setGestureProfile: async (profile) => {
+    const deviceId = get().selectedDeviceId;
+    if (!deviceId) {
+      throw new Error('No active NEXUS device selected.');
+    }
+    const existing = get().devices[deviceId];
+    const prevConfig = existing?.cachedConfig;
+    const mgr = ensureManagerBound(deviceId);
+
+    if (existing) {
+      set({
+        devices: {
+          ...get().devices,
+          [deviceId]: {
+            ...existing,
+            cachedConfig: { ...existing.cachedConfig, gestureProfile: profile },
+          },
+        },
+        pendingCommand: true,
+        lastError: null,
+      });
+    } else {
+      set({ pendingCommand: true, lastError: null });
+    }
+
+    try {
+      const res = await mgr.sendCommand('gesture.set', { profile });
+      if (!isOk(res)) {
+        throw new Error(res.err.msg);
+      }
+      const current = get().devices[deviceId];
+      if (current) {
+        const nextDevices = {
+          ...get().devices,
+          [deviceId]: {
+            ...current,
+            cachedConfig: { ...current.cachedConfig, gestureProfile: profile, syncedAt: Date.now() },
+          },
+        };
+        set({ devices: nextDevices });
+        await saveDeviceRegistry(nextDevices);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update gesture profile';
+      const current = get().devices[deviceId];
+      if (current && prevConfig) {
+        set({
+          devices: { ...get().devices, [deviceId]: { ...current, cachedConfig: prevConfig } },
+          lastError: msg,
+        });
+      } else {
+        set({ lastError: msg });
+      }
       throw err;
     } finally {
       set({ pendingCommand: false });

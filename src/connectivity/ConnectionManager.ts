@@ -70,7 +70,7 @@ export class ConnectionManager {
   private unsubLanClose: (() => void) | null = null;
 
   constructor(
-    public readonly deviceId: string,
+    private _deviceId: string,
     private readonly reconnectPolicy: ReconnectPolicy = DEFAULT_RECONNECT_POLICY,
     bleTransport?: BleTransport,
     lanTransport?: LanTransport,
@@ -78,7 +78,7 @@ export class ConnectionManager {
     this.ble = bleTransport ?? new BleTransport();
     this.lan = lanTransport ?? new LanTransport();
     this.snapshot = {
-      deviceId,
+      deviceId: _deviceId,
       connection: { status: 'saved' },
       bleState: 'disconnected',
       lanState: 'disconnected',
@@ -87,6 +87,19 @@ export class ConnectionManager {
       explicitlyDisconnected: false,
     };
     this.bindTransportListeners();
+  }
+
+  get deviceId(): string {
+    return this._deviceId;
+  }
+
+  adoptDeviceId(verifiedDeviceId: string): void {
+    this._deviceId = verifiedDeviceId;
+    this.update({ deviceId: verifiedDeviceId });
+  }
+
+  async readBleDeviceInfo(): Promise<unknown> {
+    return this.ble.readDeviceInfo();
   }
 
   getSnapshot(): DeviceConnectionSnapshot {
@@ -422,6 +435,15 @@ export class ConnectionManagerPool {
 
   get(deviceId: string): ConnectionManager | undefined {
     return this.managers.get(deviceId);
+  }
+
+  async register(deviceId: string, mgr: ConnectionManager): Promise<void> {
+    const existing = this.managers.get(deviceId);
+    if (existing && existing !== mgr) {
+      await existing.dispose();
+    }
+    mgr.adoptDeviceId(deviceId);
+    this.managers.set(deviceId, mgr);
   }
 
   async remove(deviceId: string): Promise<void> {

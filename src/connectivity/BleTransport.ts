@@ -138,9 +138,11 @@ export class BleScanner {
       clearTimeout(this.scanTimer);
       this.scanTimer = null;
     }
-    if (this.scanning) {
+    this.scanning = false;
+    try {
       this.manager.stopDeviceScan();
-      this.scanning = false;
+    } catch {
+      // Ignore if no native scan was active.
     }
   }
 
@@ -285,6 +287,32 @@ export class BleTransport {
       characteristics.command,
       payload,
     );
+  }
+
+  async readDeviceInfo(): Promise<unknown> {
+    if (!isBleContractVerified()) {
+      throw new BleTransportError(
+        'CONTRACT_BLOCKED',
+        'BLE deviceInfo read blocked: firmware GATT contract is not verified.',
+      );
+    }
+    if (!this.device || this._state !== 'ready') {
+      throw new BleTransportError('BLE_CONNECTION_FAILED', 'BLE: not connected');
+    }
+
+    const { serviceUuid, characteristics } = FIRMWARE_CONTRACT.ble;
+    const characteristic = await this.device.readCharacteristicForService(
+      serviceUuid,
+      characteristics.deviceInfo,
+    );
+    if (!characteristic?.value) {
+      throw new BleTransportError('INVALID_RESPONSE', 'BLE: empty deviceInfo characteristic');
+    }
+    try {
+      return this.decode<unknown>(characteristic.value);
+    } catch {
+      throw new BleTransportError('INVALID_RESPONSE', 'BLE: malformed JSON in deviceInfo');
+    }
   }
 
   onResponse(listener: ResponseListener): () => void {

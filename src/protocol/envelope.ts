@@ -4,7 +4,6 @@
  * This is a PROPOSED contract: the firmware must implement a matching
  * dispatcher before any of this does anything on a real device.
  */
-import { v4 as uuidv4 } from 'uuid';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -22,6 +21,9 @@ export type CommandName =
   | 'device.info'
   | 'expression.set'
   | 'personality.set'
+  | 'preset.set'
+  | 'message.send'
+  | 'settings.set'
   | 'gesture.set'
   | 'music.control'
   | 'battery.get'
@@ -61,8 +63,32 @@ export interface EventEnvelope<P = unknown> {
   p: P;
 }
 
+export function generateUuidV4(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoObj = globalThis.crypto as
+    | { getRandomValues?: (arr: Uint8Array) => Uint8Array }
+    | undefined;
+
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    let seed = Date.now();
+    for (let i = 0; i < 16; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      bytes[i] = ((seed >>> 16) ^ Math.floor(Math.random() * 256)) & 0xff;
+    }
+  }
+
+  // RFC-4122 version 4 & variant bits
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function createCommand<P>(cmd: CommandName, payload: P): CommandEnvelope<P> {
-  return { v: PROTOCOL_VERSION, id: uuidv4(), cmd, p: payload };
+  return { v: PROTOCOL_VERSION, id: generateUuidV4(), cmd, p: payload };
 }
 
 export function isOk<P>(res: ResponseEnvelope<P>): res is ResponseEnvelopeOk<P> {

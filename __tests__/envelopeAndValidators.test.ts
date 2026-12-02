@@ -60,4 +60,30 @@ describe('protocol envelope & validators', () => {
     expect(isHmacContractVerified()).toBe(false);
     expect(getContractBlockers().length).toBe(2);
   });
+
+  it('generates valid unique RFC-4122 v4 UUIDs in createCommand even when globalThis.crypto is undefined', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const uuidV4Regex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+      const c1 = createCommand('expression.set', { expression: 'HAPPY' });
+      const c2 = createCommand('expression.set', { expression: 'HAPPY' });
+
+      expect(c1.id).toMatch(uuidV4Regex);
+      expect(c2.id).toMatch(uuidV4Regex);
+      expect(c1.id).not.toBe(c2.id);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'crypto', originalDescriptor);
+      } else {
+        delete (globalThis as { crypto?: unknown }).crypto;
+      }
+    }
+  });
 });

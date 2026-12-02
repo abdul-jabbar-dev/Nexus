@@ -11,12 +11,14 @@ import { colors } from '../theme/colors';
  */
 const EMOJI: Record<ExpressionName, string> = {
   happy: '😊',
-  sad: '😢',
+  calm: '😌',
+  playful: '😜',
   sleepy: '😴',
   surprised: '😮',
-  love: '🥰',
+  sad: '😢',
   angry: '😠',
-  playful: '😜',
+  thinking: '🤔',
+  love: '🥰',
 };
 
 export function PetFace({ expression, size = 160 }: { expression: ExpressionName; size?: number }) {
