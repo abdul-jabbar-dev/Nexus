@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { DeviceConnectionState, TransportStatus } from '../types/connection';
-import { colors } from '../theme/colors';
+import { ThemeColors, useAppTheme } from '../theme/ThemeProvider';
 
 export function describeConnectionState(state: DeviceConnectionState): string {
   switch (state.status) {
@@ -14,7 +14,7 @@ export function describeConnectionState(state: DeviceConnectionState): string {
     case 'authenticating':
       return `Authenticating (${state.transport.toUpperCase()})…`;
     case 'online':
-      return `Online (${state.activeTransport.toUpperCase()})`;
+      return `Online (${state.activeTransport === 'hybrid' ? 'BLE + LAN' : state.activeTransport.toUpperCase()})`;
     case 'reconnecting':
       return `Reconnecting (attempt ${state.attempt})…`;
     case 'offline':
@@ -33,6 +33,8 @@ export function ConnectionStatus({
   bleState: TransportStatus;
   lanState: TransportStatus;
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const isOnline = connection.status === 'online';
   return (
     <View style={styles.wrap}>
@@ -41,14 +43,21 @@ export function ConnectionStatus({
         <Text style={styles.mainText}>{describeConnectionState(connection)}</Text>
       </View>
       <View style={styles.badges}>
-        <TransportBadge label="BLE" status={bleState} />
-        <TransportBadge label="LAN" status={lanState} />
+        <TransportBadge label="BLE" status={bleState} colors={colors} styles={styles} />
+        <TransportBadge label="LAN" status={lanState} colors={colors} styles={styles} />
       </View>
     </View>
   );
 }
 
-function TransportBadge({ label, status }: { label: string; status: TransportStatus }) {
+function TransportBadge({
+  label, status, colors, styles,
+}: {
+  label: string;
+  status: TransportStatus;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+}) {
   const connected = status === 'connected';
   return (
     <View style={[styles.badge, connected && styles.badgeConnected]}>
@@ -59,7 +68,8 @@ function TransportBadge({ label, status }: { label: string; status: TransportSta
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(colors: ThemeColors) {
+return StyleSheet.create({
   wrap: { gap: 6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 9, height: 9, borderRadius: 5 },
@@ -73,7 +83,8 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: colors.background,
   },
-  badgeConnected: { backgroundColor: '#1E3A2F' },
+  badgeConnected: { backgroundColor: colors.okFill },
   badgeText: { color: colors.textMuted, fontSize: 12 },
   badgeTextConnected: { color: colors.ok },
 });
+}

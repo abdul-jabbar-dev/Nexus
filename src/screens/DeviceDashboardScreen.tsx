@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -12,23 +12,20 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useDeviceStore } from '../data/DeviceRepository';
 import { ConnectionStatus } from '../components/ConnectionStatus';
 import { RootStackParamList } from '../navigation/types';
-import { colors } from '../theme/colors';
+import { ThemeColors, useAppTheme } from '../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DeviceDashboard'>;
 
 export default function DeviceDashboardScreen({ route, navigation }: Props) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { deviceId } = route.params;
-  const {
-    devices,
-    connections,
-    reconnectDevice,
-    disconnectDevice,
-    forgetDevice,
-    renameDevice,
-  } = useDeviceStore();
-
-  const device = devices[deviceId];
-  const snapshot = connections[deviceId];
+  const device = useDeviceStore((state) => state.devices[deviceId]);
+  const snapshot = useDeviceStore((state) => state.connections[deviceId]);
+  const reconnectDevice = useDeviceStore((state) => state.reconnectDevice);
+  const disconnectDevice = useDeviceStore((state) => state.disconnectDevice);
+  const forgetDevice = useDeviceStore((state) => state.forgetDevice);
+  const renameDevice = useDeviceStore((state) => state.renameDevice);
   const [nameInput, setNameInput] = useState(device?.displayName ?? '');
 
   if (!device) {
@@ -54,7 +51,14 @@ export default function DeviceDashboardScreen({ route, navigation }: Props) {
           text: 'Forget Device',
           style: 'destructive',
           onPress: () => {
-            void forgetDevice(deviceId).then(() => navigation.goBack());
+            void forgetDevice(deviceId)
+              .then(() => navigation.goBack())
+              .catch((error: unknown) =>
+                Alert.alert(
+                  'Could not forget device',
+                  error instanceof Error ? error.message : 'Device data cleanup failed.',
+                ),
+              );
           },
         },
       ],
@@ -75,12 +79,48 @@ export default function DeviceDashboardScreen({ route, navigation }: Props) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>{device.displayName}</Text>
+      <View style={styles.modelBadge}>
+        <Text style={styles.modelBadgeText}>{device.model ?? 'Model unavailable'}</Text>
+      </View>
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Overview</Text>
         <ConnectionStatus connection={conn} bleState={bleState} lanState={lanState} />
         <InfoRow label="Device ID" value={device.deviceId} />
         <InfoRow label="Model" value={device.model ?? 'Unavailable'} />
+        <InfoRow
+          label="Active expression"
+          value={device.cachedConfig.expression ?? 'Not reported'}
+        />
+        <InfoRow
+          label="Personality"
+          value={device.cachedConfig.personalityId ?? 'Not reported'}
+        />
+        <InfoRow
+          label="Battery"
+          value={
+            device.capabilities.battery !== true
+              ? 'Unsupported'
+              : device.cachedConfig.batteryPct === null
+                ? 'Not reported'
+                : `${device.cachedConfig.batteryPct}%`
+          }
+        />
+        <InfoRow
+          label="Touch sensors"
+          value={`${device.capabilities.touchSensorCount ?? 'Unverified'}${
+            device.cachedConfig.lastTouch
+              ? ` · Last event ${device.cachedConfig.lastTouch.gesture ?? 'Touch'} at ${new Date(device.cachedConfig.lastTouch.receivedAt).toLocaleTimeString()}`
+              : ''
+          }`}
+        />
+        <InfoRow label="Active transport" value={
+          conn.status === 'online'
+            ? conn.activeTransport === 'hybrid'
+              ? 'BLE + LAN'
+              : conn.activeTransport.toUpperCase()
+            : 'None'
+        } />
         <InfoRow label="Firmware" value={device.firmwareVersion ?? 'Unavailable'} />
         <InfoRow label="Hardware" value={device.hardwareVersion ?? 'Unavailable'} />
         <InfoRow
@@ -118,6 +158,11 @@ export default function DeviceDashboardScreen({ route, navigation }: Props) {
             value={cap.value === null ? 'Unverified' : cap.value ? 'Supported' : 'Unsupported'}
           />
         ))}
+        <InfoRow label="Touch sensors" value={device.capabilities.touchSensorCount?.toString() ?? 'Unverified'} />
+        <InfoRow
+          label="Features"
+          value={device.features.length > 0 ? device.features.join(', ') : 'None reported'}
+        />
       </View>
 
       <View style={styles.section}>
@@ -133,7 +178,22 @@ export default function DeviceDashboardScreen({ route, navigation }: Props) {
           }
         />
         <InfoRow label="SSID" value={device.cachedConfig.wifiSsid ?? 'Unavailable'} />
-        <InfoRow label="LAN IP" value={device.lanMetadata?.ip ?? 'Unavailable'} />
+        <InfoRow
+          label="Wi-Fi IP"
+          value={
+            device.cachedConfig.wifiConnected === false
+              ? 'Not connected'
+              : device.cachedConfig.ipAddress ?? device.lanMetadata?.ip ?? 'Unavailable'
+          }
+        />
+        <InfoRow
+          label="BLE Signal"
+          value={snapshot?.bleRssi == null ? 'Unavailable' : `${snapshot.bleRssi} dBm`}
+        />
+        <InfoRow
+          label="Wi-Fi Signal"
+          value={device.cachedConfig.wifiRssi == null ? 'Unavailable' : `${device.cachedConfig.wifiRssi} dBm`}
+        />
         <InfoRow label="Hostname" value={device.lanMetadata?.hostname ?? 'Unavailable'} />
         <InfoRow label="Preferred Transport" value={device.preferredTransport.toUpperCase()} />
       </View>
@@ -154,6 +214,8 @@ export default function DeviceDashboardScreen({ route, navigation }: Props) {
 }
 
 function InfoRow({ label, value }: { label: string; value: string }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <View style={styles.infoRow}>
       <Text style={styles.infoLabel}>{label}</Text>
@@ -162,19 +224,22 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(colors: ThemeColors) {
+return StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   content: { padding: 20, gap: 16, paddingBottom: 36 },
   emptyWrap: { flex: 1, backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' },
   emptyText: { color: colors.textMuted, fontSize: 15 },
   title: { color: colors.text, fontSize: 22, fontWeight: '700' },
+  modelBadge: { alignSelf: 'flex-start', backgroundColor: colors.surface, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 5 },
+  modelBadgeText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
   section: {
     backgroundColor: colors.surface,
     borderRadius: 18,
     padding: 16,
     gap: 10,
     borderWidth: 1,
-    borderColor: colors.divider,
+    borderColor: colors.surfaceBorder,
   },
   sectionTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
   infoRow: {
@@ -214,7 +279,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: colors.divider,
+    borderColor: colors.surfaceBorder,
   },
   secondaryBtnText: { color: colors.text, fontWeight: '600', fontSize: 15 },
   dangerBtn: {
@@ -225,3 +290,4 @@ const styles = StyleSheet.create({
   },
   dangerBtnText: { color: colors.onAccent, fontWeight: '700', fontSize: 15 },
 });
+}

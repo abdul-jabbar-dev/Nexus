@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { AppState } from 'react-native';
+import React, { useEffect, useMemo } from 'react';
+import { Text } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -11,55 +11,70 @@ import GesturesScreen from '../screens/GesturesScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import ConnectCompanionScreen from '../screens/ConnectCompanionScreen';
 import DeviceDashboardScreen from '../screens/DeviceDashboardScreen';
-import { colors } from '../theme/colors';
+import { ThemeProvider, useAppTheme } from '../theme/ThemeProvider';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 function MainTabs() {
+  const { colors } = useAppTheme();
+  const tabBarStyle = useMemo(() => ({
+    backgroundColor: colors.tabBar,
+    borderTopColor: colors.divider,
+    height: 62,
+    paddingTop: 6,
+    paddingBottom: 6,
+  }), [colors]);
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.divider },
+        tabBarStyle: {
+          ...tabBarStyle,
+        },
         tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textMuted,
+        tabBarInactiveTintColor: colors.tabInactive,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
-      <Tab.Screen name="Home" component={HomeScreen} />
-      <Tab.Screen name="Pet" component={PetScreen} />
-      <Tab.Screen name="Gestures" component={GesturesScreen} />
-      <Tab.Screen name="Settings" component={SettingsScreen} />
+      <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'Companion', tabBarIcon: ({ color }) => <TabIcon icon="◉" color={color} /> }} />
+      <Tab.Screen name="Pet" component={PetScreen} options={{ title: 'Expressions', tabBarIcon: ({ color }) => <TabIcon icon="♡" color={color} /> }} />
+      <Tab.Screen name="Gestures" component={GesturesScreen} options={{ title: 'Gestures', tabBarIcon: ({ color }) => <TabIcon icon="⌁" color={color} /> }} />
+      <Tab.Screen name="Settings" component={SettingsScreen} options={{ title: 'More', tabBarIcon: ({ color }) => <TabIcon icon="▦" color={color} /> }} />
     </Tab.Navigator>
   );
 }
 
+function TabIcon({ icon, color }: { icon: string; color: string }) {
+  return <Text style={{ color, fontSize: 20, fontWeight: '600' }}>{icon}</Text>;
+}
+
 export function RootNavigator() {
+  return (
+    <ThemeProvider>
+      <ThemedRootNavigator />
+    </ThemeProvider>
+  );
+}
+
+function ThemedRootNavigator() {
   const hydrate = useDeviceStore((s) => s.hydrate);
-  const onAppForeground = useDeviceStore((s) => s.onAppForeground);
+  const { colors } = useAppTheme();
+  const screenOptions = useMemo(() => ({
+    headerStyle: { backgroundColor: colors.surface },
+    headerTintColor: colors.text,
+    contentStyle: { backgroundColor: colors.background },
+  }), [colors]);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
-        void onAppForeground();
-      }
-    });
-    return () => sub.remove();
-  }, [onAppForeground]);
-
   return (
     <NavigationContainer>
       <Stack.Navigator
         initialRouteName="MainTabs"
-        screenOptions={{
-          headerStyle: { backgroundColor: colors.surface },
-          headerTintColor: colors.text,
-          contentStyle: { backgroundColor: colors.background },
-        }}
+        screenOptions={screenOptions}
       >
         <Stack.Screen
           name="MainTabs"

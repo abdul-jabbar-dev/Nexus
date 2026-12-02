@@ -16,12 +16,23 @@ export function isValidResponseEnvelope(value: unknown): value is ResponseEnvelo
   return isRecord(value.err) && typeof value.err.code === 'string' && typeof value.err.msg === 'string';
 }
 
+const SUPPORTED_DEVICE_EVENTS = new Set([
+  'expression.changed',
+  'personality.changed',
+  'preset.changed',
+  'touch',
+  'gesture',
+  'battery.changed',
+  'wifi.changed',
+]);
+
 export function isValidEventEnvelope(value: unknown): value is EventEnvelope {
   if (!isRecord(value)) return false;
   return (
     typeof value.v === 'number' &&
     typeof value.id === 'string' &&
     typeof value.event === 'string' &&
+    SUPPORTED_DEVICE_EVENTS.has(value.event) &&
     'p' in value
   );
 }
@@ -49,6 +60,7 @@ export interface ValidatedDeviceInfo {
   firmwareVersion: string | null;
   hardwareVersion: string | null;
   capabilities: DeviceCapabilities;
+  features: string[];
 }
 
 export function parseDeviceInfoPayload(payload: unknown): ValidatedDeviceInfo {
@@ -65,6 +77,10 @@ export function parseDeviceInfoPayload(payload: unknown): ValidatedDeviceInfo {
       : deviceId;
 
   const capsRaw = isRecord(payload.capabilities) ? payload.capabilities : null;
+  const rawFeatures = Array.isArray(payload.features) ? payload.features : capsRaw?.features;
+  const features = Array.isArray(rawFeatures)
+    ? rawFeatures.filter((feature): feature is string => typeof feature === 'string')
+    : [];
   const capabilities: DeviceCapabilities = capsRaw
     ? {
         oled: typeof capsRaw.oled === 'boolean' ? capsRaw.oled : null,
@@ -79,8 +95,9 @@ export function parseDeviceInfoPayload(payload: unknown): ValidatedDeviceInfo {
         wifi: typeof capsRaw.wifi === 'boolean' ? capsRaw.wifi : null,
         ble: typeof capsRaw.ble === 'boolean' ? capsRaw.ble : null,
         ota: typeof capsRaw.ota === 'boolean' ? capsRaw.ota : null,
+        features,
       }
-    : { ...UNKNOWN_CAPABILITIES };
+    : { ...UNKNOWN_CAPABILITIES, features };
 
   return {
     deviceId,
@@ -89,5 +106,6 @@ export function parseDeviceInfoPayload(payload: unknown): ValidatedDeviceInfo {
     firmwareVersion: typeof payload.firmwareVersion === 'string' ? payload.firmwareVersion : null,
     hardwareVersion: typeof payload.hardwareVersion === 'string' ? payload.hardwareVersion : null,
     capabilities,
+    features,
   };
 }

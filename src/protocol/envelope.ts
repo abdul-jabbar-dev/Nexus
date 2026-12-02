@@ -19,6 +19,7 @@ export type ErrorCode =
 
 export type CommandName =
   | 'device.info'
+  | 'state.get'
   | 'expression.set'
   | 'personality.set'
   | 'preset.set'
@@ -27,8 +28,11 @@ export type CommandName =
   | 'gesture.set'
   | 'music.control'
   | 'battery.get'
+  | 'lan.credentials'
   | 'wifi.set'
-  | 'ota.status';
+  | 'wifi.status'
+  | 'ota.status'
+  | 'system.factory_reset';
 
 export interface CommandEnvelope<P = unknown> {
   v: number;
@@ -59,7 +63,14 @@ export type ResponseEnvelope<P = unknown> =
 export interface EventEnvelope<P = unknown> {
   v: number;
   id: string;
-  event: 'expression.changed' | 'touch' | 'battery.changed' | 'wifi.changed';
+  event:
+    | 'expression.changed'
+    | 'personality.changed'
+    | 'preset.changed'
+    | 'touch'
+    | 'gesture'
+    | 'battery.changed'
+    | 'wifi.changed';
   p: P;
 }
 
@@ -69,9 +80,17 @@ export function generateUuidV4(): string {
     | { getRandomValues?: (arr: Uint8Array) => Uint8Array }
     | undefined;
 
+  let randomValuesAvailable = false;
   if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-    cryptoObj.getRandomValues(bytes);
-  } else {
+    try {
+      cryptoObj.getRandomValues(bytes);
+      randomValuesAvailable = true;
+    } catch {
+      randomValuesAvailable = false;
+    }
+  }
+
+  if (!randomValuesAvailable) {
     let seed = Date.now();
     for (let i = 0; i < 16; i++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -106,7 +125,7 @@ export interface PendingRequest {
 }
 
 export const REQUEST_TIMEOUT_MS = {
-  ble: 1500,
+  ble: 5000,
   lan: 3000,
 } as const;
 

@@ -24,7 +24,7 @@ const styles = StyleSheet.create({
     padding: 24,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: colors.divider,
+    borderColor: colors.surfaceBorder,
     gap: 12,
   },
   title: { color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' },

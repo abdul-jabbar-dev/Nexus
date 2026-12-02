@@ -33,10 +33,10 @@ describe('Verified BLE Discovery', () => {
     jest.useRealTimers();
   });
 
-  it('has BLE verified and LAN/HMAC safely blocked', () => {
+  it('has the frozen BLE, LAN, and HMAC contracts enabled', () => {
     expect(isBleContractVerified()).toBe(true);
-    expect(isLanContractVerified()).toBe(false);
-    expect(isHmacContractVerified()).toBe(false);
+    expect(isLanContractVerified()).toBe(true);
+    expect(isHmacContractVerified()).toBe(true);
   });
 
   it('BleScanner starts scanning with verified service UUID instead of throwing CONTRACT_BLOCKED', async () => {
@@ -72,6 +72,25 @@ describe('Verified BLE Discovery', () => {
     );
 
     scanner.stopScan();
+    expect(scanner.isScanning()).toBe(false);
+  });
+
+  it('does not start an obsolete scan after stop cancels pending adapter-state lookup', async () => {
+    let resolveState: ((state: string) => void) | undefined;
+    mockState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveState = resolve;
+        }),
+    );
+    const scanner = new BleScanner();
+    const start = scanner.startScan({ timeoutMs: 5000, onFound: jest.fn() });
+
+    scanner.stopScan();
+    resolveState?.('PoweredOn');
+    await start;
+
+    expect(mockStartDeviceScan).not.toHaveBeenCalled();
     expect(scanner.isScanning()).toBe(false);
   });
 

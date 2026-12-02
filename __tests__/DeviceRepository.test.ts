@@ -5,7 +5,17 @@ const mockCancelDeviceConnection = jest.fn().mockResolvedValue(undefined);
 const mockOnDeviceDisconnected = jest.fn(() => ({ remove: jest.fn() }));
 const mockReadCharacteristicForService = jest.fn();
 const mockWriteCharacteristicWithResponseForService = jest.fn();
-const mockMonitorCharacteristicForService = jest.fn(() => ({ remove: jest.fn() }));
+type MockMonitorCallback = (
+  error: { message: string } | null,
+  characteristic: { value: string } | null,
+) => void;
+const mockNotificationCallbacks = new Map<string, MockMonitorCallback>();
+const mockMonitorCharacteristicForService = jest.fn(
+  (_serviceUuid: string, characteristicUuid: string, callback: MockMonitorCallback) => {
+    mockNotificationCallbacks.set(characteristicUuid, callback);
+    return { remove: jest.fn() };
+  },
+);
 const mockStartDeviceScan = jest.fn();
 const mockStopDeviceScan = jest.fn();
 
@@ -52,7 +62,7 @@ jest.mock('react-native-ble-plx', () => ({
 import { Buffer } from 'buffer';
 import { connectionPool, discoveryManager, useDeviceStore } from '../src/data/DeviceRepository';
 import { getDeviceCredentials, saveDeviceCredentials } from '../src/data/CredentialStorage';
-import { saveDeviceRegistry } from '../src/data/DeviceStorage';
+import { loadDeviceRegistry, saveDeviceRegistry } from '../src/data/DeviceStorage';
 import { UNKNOWN_CAPABILITIES } from '../src/types/capabilities';
 import { EMPTY_CACHED_CONFIGURATION } from '../src/types/configuration';
 
@@ -63,6 +73,8 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
     mockConnectToDevice.mockReset();
     mockReadCharacteristicForService.mockReset();
     mockWriteCharacteristicWithResponseForService.mockReset();
+    mockNotificationCallbacks.clear();
+    mockMonitorCharacteristicForService.mockClear();
     mockStartDeviceScan.mockReset();
     mockStopDeviceScan.mockReset();
     discoveryManager.reset();
@@ -92,9 +104,11 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
         bleMetadata: null,
         lanMetadata: null,
         capabilities: { ...UNKNOWN_CAPABILITIES },
+        features: [],
         cachedConfig: { ...EMPTY_CACHED_CONFIGURATION },
       },
     });
+
     await saveDeviceCredentials('nexus-1', {
       deviceToken: 'tok-secret',
       signingKey: 'key-secret',
@@ -116,6 +130,43 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
     expect(await getDeviceCredentials('nexus-1')).toBeNull();
   });
 
+  it('migrates feature lists from capability data and strips legacy secrets from the registry', async () => {
+    mockStorage.set(
+      '@nexus/device_registry_v1',
+      JSON.stringify({
+        'nexus-legacy': {
+          deviceId: 'nexus-legacy',
+          deviceName: 'NEXUS-LEGACY',
+          displayName: 'Legacy device',
+          model: null,
+          firmwareVersion: null,
+          hardwareVersion: null,
+          pairedAt: 1,
+          lastConnectedAt: null,
+          lastSeenAt: null,
+          saved: true,
+          preferredTransport: 'auto',
+          bleMetadata: null,
+          lanMetadata: null,
+          features: ['expressions'],
+          deviceToken: 'should-not-load',
+          signingKey: 'should-not-load-either',
+          capabilities: { oled: true, features: ['expressions'] },
+          cachedConfig: { ...EMPTY_CACHED_CONFIGURATION },
+        },
+      }),
+    );
+
+    const registry = await loadDeviceRegistry();
+    const device = registry.devices['nexus-legacy'];
+    expect(device.features).toEqual(['expressions']);
+    expect(device.capabilities.features).toEqual(['expressions']);
+    expect(JSON.stringify(registry.devices)).not.toContain('should-not-load');
+
+    await useDeviceStore.getState().hydrate();
+    expect(mockStorage.get('@nexus/device_registry_v1')).not.toContain('should-not-load');
+  });
+
   it('connects over BLE, verifies device.info via CHAR_DEVICE_INFO fallback, and persists device', async () => {
     const infoPayload = {
       deviceId: 'nexus-f1fa88',
@@ -126,12 +177,56 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
       capabilities: { oled: true, ble: true, wifi: true, touch: true, audio: false },
     };
 
+    mockWriteCharacteristicWithResponseForService.mockImplementation(
+      async (_serviceUuid: string, _characteristicUuid: string, encoded: string) => {
+        const command = JSON.parse(Buffer.from(encoded, 'base64').toString('utf-8')) as {
+          id: string;
+          cmd: string;
+        };
+        const responseCallback = mockNotificationCallbacks.get(
+          '0000AAA3-0000-1000-8000-00805F9B34FB',
+        );
+        const response =
+          command.cmd === 'lan.credentials'
+            ? {
+                v: 1,
+                id: command.id,
+                ok: false,
+                err: { code: 'E_AUTH', msg: 'Pair to enable LAN.' },
+              }
+            : {
+                v: 1,
+                id: command.id,
+                ok: true,
+                p: command.cmd === 'state.get'
+                  ? {
+                      expression: 'playful',
+                      personalityId: 'CALM',
+                      wifiConnected: true,
+                      ssid: 'NexusNet',
+                      ipAddress: '192.168.1.25',
+                      batteryPct: 77,
+                    }
+                  : command.cmd === 'wifi.status'
+                    ? { wifiConnected: true, ssid: 'NexusNet', ip: '192.168.1.25', rssi: -48 }
+                    : command.cmd === 'battery.get'
+                      ? { pct: 77 }
+                      : infoPayload,
+              };
+        responseCallback?.(null, {
+          value: Buffer.from(JSON.stringify(response), 'utf-8').toString('base64'),
+        });
+        return { value: encoded };
+      },
+    );
+
     mockConnectToDevice.mockResolvedValue({
       id: 'AA:BB:CC:F1:FA:88',
+      requestMTU: jest.fn().mockResolvedValue(undefined),
       discoverAllServicesAndCharacteristics: jest.fn().mockResolvedValue(undefined),
       monitorCharacteristicForService: mockMonitorCharacteristicForService,
-      writeCharacteristicWithResponseForService:
-        mockWriteCharacteristicWithResponseForService.mockRejectedValue(new Error('not ready')),
+      readRSSI: jest.fn().mockResolvedValue({ rssi: -46 }),
+      writeCharacteristicWithResponseForService: mockWriteCharacteristicWithResponseForService,
       readCharacteristicForService: mockReadCharacteristicForService.mockResolvedValue({
         value: Buffer.from(JSON.stringify(infoPayload), 'utf-8').toString('base64'),
       }),
@@ -170,6 +265,48 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
       activeTransport: 'ble',
     });
     expect(connectionPool.get('nexus-f1fa88')).toBeDefined();
+    expect(useDeviceStore.getState().lastError).toBeNull();
+    expect(useDeviceStore.getState().lanSetupHint).toBe('Pair via Save Wi-Fi to enable LAN.');
+    expect(useDeviceStore.getState().devices['nexus-f1fa88'].cachedConfig).toMatchObject({
+      expression: 'playful',
+      personalityId: 'CALM',
+      wifiConnected: true,
+      wifiSsid: 'NexusNet',
+      ipAddress: '192.168.1.25',
+      batteryPct: 77,
+    });
+    expect(useDeviceStore.getState().connections['nexus-f1fa88']?.bleRssi).toBe(-46);
+
+    const eventCallback = mockNotificationCallbacks.get(
+      '0000AAA4-0000-1000-8000-00805F9B34FB',
+    );
+    expect(eventCallback).toBeDefined();
+    const emitEvent = (event: string, p: Record<string, unknown>, id: string) => {
+      eventCallback?.(null, {
+        value: Buffer.from(JSON.stringify({ v: 1, id, event, p }), 'utf-8').toString('base64'),
+      });
+    };
+    emitEvent('expression.changed', { name: 'happy' }, 'evt-expression');
+    emitEvent('personality.changed', { personalityId: 'PLAYFUL' }, 'evt-personality');
+    emitEvent('preset.changed', { preset: 'CAT' }, 'evt-preset');
+    emitEvent('touch', { sensor: 'A', gesture: 'tap' }, 'evt-touch');
+    emitEvent('gesture', { sensor: 'B', gesture: 'double_tap' }, 'evt-gesture');
+    emitEvent('wifi.changed', { connected: true, ssid: 'NexusNet', ip: '192.168.1.25' }, 'evt-wifi');
+    emitEvent('battery.changed', { pct: 82 }, 'evt-battery');
+
+    const liveConfig = useDeviceStore.getState().devices['nexus-f1fa88'].cachedConfig;
+    expect(liveConfig.expression).toBe('happy');
+    expect(liveConfig.personalityId).toBe('PLAYFUL');
+    expect(liveConfig.facePreset).toBe('CAT');
+    expect(liveConfig.lastTouch).toMatchObject({ sensor: 'B', gesture: 'double_tap' });
+    expect(liveConfig.wifiConnected).toBe(true);
+    expect(liveConfig.wifiSsid).toBe('NexusNet');
+    expect(liveConfig.ipAddress).toBe('192.168.1.25');
+    expect(liveConfig.batteryPct).toBe(82);
+    expect(liveConfig.syncedAt).not.toBeNull();
+    expect(
+      useDeviceStore.getState().connections['nexus-f1fa88']?.lastSyncedAt,
+    ).toBe(liveConfig.syncedAt);
 
     await useDeviceStore.getState().forgetDevice('nexus-f1fa88');
   });
@@ -177,6 +314,7 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
   it('surfaces error and does not save device when device.info verification fails', async () => {
     mockConnectToDevice.mockResolvedValue({
       id: 'AA:BB:CC:00:00:01',
+      requestMTU: jest.fn().mockResolvedValue(undefined),
       discoverAllServicesAndCharacteristics: jest.fn().mockResolvedValue(undefined),
       monitorCharacteristicForService: mockMonitorCharacteristicForService,
       writeCharacteristicWithResponseForService:
@@ -225,6 +363,7 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
 
     mockConnectToDevice.mockResolvedValue({
       id: 'AA:BB:CC:F1:FA:88',
+      requestMTU: jest.fn().mockResolvedValue(undefined),
       discoverAllServicesAndCharacteristics: jest.fn().mockResolvedValue(undefined),
       monitorCharacteristicForService: mockMonitorCharacteristicForService,
       writeCharacteristicWithResponseForService:
@@ -294,6 +433,7 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
         bleMetadata: null,
         lanMetadata: null,
         capabilities: { ...UNKNOWN_CAPABILITIES },
+        features: [],
         cachedConfig: { ...EMPTY_CACHED_CONFIGURATION },
       },
     });
@@ -304,7 +444,9 @@ describe('DeviceRepository multi-device persistence, BLE connect & disconnect vs
       .spyOn(mgr, 'sendCommand')
       .mockResolvedValue({ v: 1, id: '1', ok: true, p: {} });
 
+    useDeviceStore.setState({ lastError: 'stale command error' });
     await useDeviceStore.getState().setExpression('thinking');
+    expect(useDeviceStore.getState().lastError).toBeNull();
     expect(sendSpy).toHaveBeenLastCalledWith('expression.set', { expression: 'THINKING' });
     expect(useDeviceStore.getState().devices['nexus-f1fa88'].cachedConfig.expression).toBe(
       'thinking',

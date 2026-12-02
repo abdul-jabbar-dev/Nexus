@@ -1,6 +1,36 @@
 import { DeviceIdentityResolver } from '../src/connectivity/DeviceIdentityResolver';
 
 describe('DeviceIdentityResolver', () => {
+  it('merges manufacturer-identified BLE candidates with the matching mDNS device ID', () => {
+    const resolver = new DeviceIdentityResolver();
+    resolver.upsertBle({
+      peripheralId: 'ble-address',
+      advertisedName: 'NEXUS-F1FA88',
+      rssi: -50,
+      verifiedDeviceId: 'nexus-f1fa88',
+      model: null,
+      firmwareVersion: null,
+      serviceUuids: [],
+      seenAt: 1000,
+    });
+
+    const devices = resolver.upsertLan({
+      ip: '192.168.1.55',
+      port: 80,
+      hostname: 'nexus-f1fa88.local',
+      serviceName: 'nexus-f1fa88',
+      verifiedDeviceId: 'nexus-f1fa88',
+      deviceName: 'NEXUS-F1FA88',
+      model: 'NEXUS-V2',
+      firmwareVersion: '2.2.0',
+      seenAt: 1100,
+    });
+
+    expect(devices).toHaveLength(1);
+    expect(devices[0].sources).toEqual({ ble: true, lan: true });
+    expect(devices[0].verifiedDeviceId).toBe('nexus-f1fa88');
+  });
+
   it('merges BLE and LAN candidates only when both share the same verifiedDeviceId', () => {
     const resolver = new DeviceIdentityResolver();
 

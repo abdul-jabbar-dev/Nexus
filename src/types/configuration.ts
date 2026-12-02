@@ -33,7 +33,9 @@ export interface CachedDeviceConfiguration {
   batteryPct: number | null;
   wifiConnected: boolean | null;
   wifiSsid: string | null;
+  ipAddress: string | null;
   wifiRssi: number | null;
+  lastTouch: { sensor: string | null; gesture: string | null; receivedAt: number } | null;
   syncedAt: number | null;
 }
 
@@ -50,6 +52,8 @@ export const EMPTY_CACHED_CONFIGURATION: CachedDeviceConfiguration = {
   batteryPct: null,
   wifiConnected: null,
   wifiSsid: null,
+  ipAddress: null,
   wifiRssi: null,
+  lastTouch: null,
   syncedAt: null,
 };

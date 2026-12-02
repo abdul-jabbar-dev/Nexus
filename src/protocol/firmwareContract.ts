@@ -1,9 +1,7 @@
 /**
  * Isolated ESP32-WROOM-DA Firmware Protocol Contract Configuration.
  *
- * All values marked verified: false are PLACEHOLDERS from the initial
- * scaffold and MUST NOT be treated as working hardware contracts.
- * See docs/FIRMWARE_CONTRACT_CHECKLIST.md for the required specifications.
+ * Values here are frozen against the ESP32-WROOM-DA firmware contract.
  */
 
 export interface BleContractConfig {
@@ -53,20 +51,20 @@ export const FIRMWARE_CONTRACT = {
   } satisfies BleContractConfig,
 
   lan: {
-    verified: false,
+    verified: true,
     mdnsServiceType: '_nexus._tcp',
     commandPath: '/v1/command',
     wsPath: '/v1/ws',
-    healthPath: null,
+    healthPath: '/v1/health',
     requiresTls: false,
   } satisfies LanContractConfig,
 
   hmac: {
-    verified: false,
-    algorithm: null,
-    canonicalFormat: null,
-    timestampUnit: null,
-    signatureEncoding: null,
+    verified: true,
+    algorithm: 'HMAC-SHA256',
+    canonicalFormat: 'METHOD\nPATH\nBODY\nTIMESTAMP\nNONCE',
+    timestampUnit: 'ms',
+    signatureEncoding: 'hex',
   } satisfies HmacContractConfig,
 } as const;
 

@@ -10,12 +10,12 @@ Native + TypeScript, matching the "do it in React Native" direction.
 - **Real, working code:** app structure, navigation, state management
   (Zustand), the protocol envelope types, retry/dedup logic, the screen
   layouts and gesture-mapping UI.
-- **Proposed / stubbed, because no firmware contract exists yet:**
-  - BLE UUIDs in `src/connectivity/BleTransport.ts` are placeholders.
-    They must be replaced with real, frozen UUIDs once firmware is ready.
-  - `signRequest()` in `src/connectivity/LanTransport.ts` is **not** a
-    real HMAC implementation — it's a placeholder so the request shape
-    (signature/timestamp/nonce headers) is explicit. Do not ship this.
+- **Firmware integration:** BLE discovery, LAN HTTP, mDNS, and HMAC now use
+  the supplied ESP32-WROOM-DA contract. LAN credentials are retrieved over
+  BLE and stored in Keychain; LAN endpoint metadata is stored in the device
+  registry. Both BLE and LAN links are kept available for hybrid operation.
+- **Still firmware-dependent:** gesture action IDs are illustrative; factory
+  reset remains intentionally disconnected because there is no reset command.
   - `gesture.set` action IDs (`expression.random`, `music.next`, etc.) are
     illustrative; firmware must define which actions it actually executes.
   - Factory reset is wired to a confirmation dialog only — intentionally
@@ -39,6 +39,7 @@ npx react-native run-android
 
 - `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT` (Android 12+)
 - `ACCESS_FINE_LOCATION` (older Android, required for BLE scan results)
+- `CHANGE_WIFI_MULTICAST_STATE` for mDNS discovery
 - `NEARBY_WIFI_DEVICES` if you add robot-driven Wi-Fi scan display (Android 13+)
 - `INTERNET` and `ACCESS_NETWORK_STATE` for the LAN transport
 - A network security config permitting cleartext HTTP to local-network

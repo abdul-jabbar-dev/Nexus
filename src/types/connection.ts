@@ -11,7 +11,7 @@ export type DeviceConnectionState =
   | { status: 'disconnected'; reason?: string }
   | { status: 'connecting'; transport: 'ble' | 'lan' }
   | { status: 'authenticating'; transport: 'ble' | 'lan' }
-  | { status: 'online'; activeTransport: 'ble' | 'lan' }
+  | { status: 'online'; activeTransport: 'ble' | 'lan' | 'hybrid' }
   | { status: 'reconnecting'; attempt: number; nextRetryAt: number; reason?: string }
   | { status: 'offline'; reason?: string }
   | { status: 'error'; code: ConnectionErrorCode; message: string };
@@ -37,6 +37,7 @@ export interface DeviceConnectionSnapshot {
   connection: DeviceConnectionState;
   bleState: TransportStatus;
   lanState: TransportStatus;
+  bleRssi?: number | null;
   lastError: { code: ConnectionErrorCode; message: string } | null;
   lastSyncedAt: number | null;
   explicitlyDisconnected: boolean;

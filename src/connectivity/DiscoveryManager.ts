@@ -26,6 +26,7 @@ type SnapshotListener = (snapshot: DiscoverySnapshot) => void;
 export class DiscoveryManager {
   private resolver = new DeviceIdentityResolver();
   private listeners = new Set<SnapshotListener>();
+  private generation = 0;
   private snapshot: DiscoverySnapshot = {
     status: 'idle',
     bleStatus: 'idle',
@@ -61,6 +62,7 @@ export class DiscoveryManager {
 
   async refresh(timeoutMs = 10_000): Promise<void> {
     this.stop();
+    const generation = ++this.generation;
     this.resolver.clear();
     this.update({
       status: 'scanning',
@@ -73,12 +75,13 @@ export class DiscoveryManager {
     });
 
     await Promise.all([
-      this.startBleDiscovery(timeoutMs),
-      this.startLanDiscovery(),
+      this.startBleDiscovery(timeoutMs, generation),
+      this.startLanDiscovery(timeoutMs, generation),
     ]);
   }
 
   stop(): void {
+    this.generation += 1;
     this.bleScanner.stopScan();
     this.mdns.stop();
     if (this.snapshot.status === 'scanning') {
@@ -104,11 +107,12 @@ export class DiscoveryManager {
     });
   }
 
-  private async startBleDiscovery(timeoutMs: number): Promise<void> {
+  private async startBleDiscovery(timeoutMs: number, generation: number): Promise<void> {
     try {
       await this.bleScanner.startScan({
         timeoutMs,
         onFound: (candidate) => {
+          if (generation !== this.generation) return;
           const devices = this.resolver.upsertBle(candidate);
           this.update({
             devices,
@@ -116,6 +120,7 @@ export class DiscoveryManager {
           });
         },
         onError: (err) => {
+          if (generation !== this.generation) return;
           this.update({
             bleStatus: err.code === 'CONTRACT_BLOCKED' ? 'blocked' : 'error',
             bleMessage: err.message,
@@ -123,6 +128,7 @@ export class DiscoveryManager {
           this.reconcileOverallStatus();
         },
         onTimeout: () => {
+          if (generation !== this.generation) return;
           this.update({
             bleStatus: 'completed',
             bleMessage:
@@ -134,6 +140,7 @@ export class DiscoveryManager {
         },
       });
     } catch (err) {
+      if (generation !== this.generation) return;
       const isBlocked = err instanceof BleTransportError && err.code === 'CONTRACT_BLOCKED';
       this.update({
         bleStatus: isBlocked ? 'blocked' : 'error',
@@ -143,9 +150,10 @@ export class DiscoveryManager {
     }
   }
 
-  private async startLanDiscovery(): Promise<void> {
+  private async startLanDiscovery(timeoutMs: number, generation: number): Promise<void> {
     await this.mdns.start({
       onFound: (candidate) => {
+        if (generation !== this.generation) return;
         const devices = this.resolver.upsertLan(candidate);
         this.update({
           devices,
@@ -153,6 +161,7 @@ export class DiscoveryManager {
         });
       },
       onError: (message) => {
+        if (generation !== this.generation) return;
         const mdnsStatus = this.mdns.getStatus();
         this.update({
           lanStatus: mdnsStatus.supported ? 'error' : 'blocked',
@@ -160,7 +169,12 @@ export class DiscoveryManager {
         });
         this.reconcileOverallStatus();
       },
-    });
+      onComplete: () => {
+        if (generation !== this.generation) return;
+        this.update({ lanStatus: 'completed', lanMessage: null });
+        this.reconcileOverallStatus();
+      },
+    }, timeoutMs);
   }
 
   private reconcileOverallStatus(): void {

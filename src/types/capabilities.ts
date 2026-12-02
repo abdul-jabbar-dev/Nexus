@@ -1,5 +1,5 @@
 /**
- * Capabilities reported by the ESP32-WROOM-DA firmware.
+ * Capabilities reported by NEXUS firmware across supported hardware models.
  * Unknown/unreported capabilities remain null so the UI never claims
  * support for unverified hardware features.
  */
@@ -14,6 +14,7 @@ export interface DeviceCapabilities {
   wifi: boolean | null;
   ble: boolean | null;
   ota: boolean | null;
+  features: string[];
 }
 
 export const UNKNOWN_CAPABILITIES: DeviceCapabilities = {
@@ -27,4 +28,5 @@ export const UNKNOWN_CAPABILITIES: DeviceCapabilities = {
   wifi: null,
   ble: null,
   ota: null,
+  features: [],
 };

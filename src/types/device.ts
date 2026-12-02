@@ -36,6 +36,7 @@ export interface SavedDeviceRecord {
   bleMetadata: BleDeviceMetadata | null;
   lanMetadata: LanDeviceMetadata | null;
   capabilities: DeviceCapabilities;
+  features: string[];
   cachedConfig: CachedDeviceConfiguration;
 }
 

@@ -50,7 +50,10 @@ export async function getDeviceCredentials(deviceId: string): Promise<DeviceCred
 }
 
 export async function removeDeviceCredentials(deviceId: string): Promise<void> {
-  await Keychain.resetGenericPassword({
+  const removed = await Keychain.resetGenericPassword({
     service: serviceName(deviceId),
   });
+  if (!removed) {
+    throw new Error('CredentialStorage: failed to remove device credentials from Keychain');
+  }
 }
