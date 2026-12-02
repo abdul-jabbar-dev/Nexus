@@ -39,7 +39,7 @@ export interface HmacContractConfig {
 
 export const FIRMWARE_CONTRACT = {
   ble: {
-    verified: false,
+    verified: true,
     serviceUuid: '0000AAA0-0000-1000-8000-00805F9B34FB',
     characteristics: {
       deviceInfo: '0000AAA1-0000-1000-8000-00805F9B34FB',

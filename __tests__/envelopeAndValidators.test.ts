@@ -54,10 +54,10 @@ describe('protocol envelope & validators', () => {
     expect(info.capabilities.battery).toBeNull();
   });
 
-  it('reports firmware contract as unverified until confirmed', () => {
-    expect(isBleContractVerified()).toBe(false);
+  it('reports BLE contract verified while LAN and HMAC remain blocked', () => {
+    expect(isBleContractVerified()).toBe(true);
     expect(isLanContractVerified()).toBe(false);
     expect(isHmacContractVerified()).toBe(false);
-    expect(getContractBlockers().length).toBe(3);
+    expect(getContractBlockers().length).toBe(2);
   });
 });

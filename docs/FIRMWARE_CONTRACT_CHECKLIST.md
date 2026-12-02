@@ -6,23 +6,23 @@ No ESP32-WROOM-DA firmware source or frozen protocol specification was found in 
 
 ---
 
-## 1. BLE Service & Characteristic UUIDs
-Confirm the exact 128-bit UUIDs and GATT properties (`READ`, `WRITE`, `WRITE_NO_RESPONSE`, `NOTIFY`, `INDICATE`) and whether encryption/bonding is required per characteristic:
+## 1. BLE Service & Characteristic UUIDs — CONFIRMED (BLE Discovery)
+Confirmed against ESP32-WROOM-DA Phase 4 BLE GATT Server (`BUILD VERIFIED`). Auth/encryption requirements per characteristic remain pending pairing phase:
 
-| Purpose | Placeholder in `BleTransport.ts` | Frozen 128-bit UUID | Properties | Auth/Encryption Required |
-|---|---|---|---|---|
-| Primary Service | `0000AAA0-0000-1000-8000-00805F9B34FB` | TBD | — | — |
-| Device Info | `0000AAA1-...` | TBD | TBD | TBD |
-| Command (Write) | `0000AAA2-...` | TBD | TBD | TBD |
-| Response (Notify) | `0000AAA3-...` | TBD | TBD | TBD |
-| Event (Notify) | `0000AAA4-...` | TBD | TBD | TBD |
-| Wi-Fi Provisioning | `0000AAA5-...` | TBD | TBD | TBD |
-| OTA Control | `0000AAA6-...` | TBD | TBD | TBD |
+| Purpose | Frozen 128-bit UUID | Properties | Auth/Encryption Required |
+|---|---|---|---|
+| Primary Service | `0000AAA0-0000-1000-8000-00805F9B34FB` | — | — |
+| Device Info | `0000AAA1-0000-1000-8000-00805F9B34FB` | `READ` | Pending pairing phase |
+| Command | `0000AAA2-0000-1000-8000-00805F9B34FB` | `WRITE` | Pending pairing phase |
+| Response | `0000AAA3-0000-1000-8000-00805F9B34FB` | `NOTIFY` | Pending pairing phase |
+| Event | `0000AAA4-0000-1000-8000-00805F9B34FB` | `NOTIFY` | Pending pairing phase |
+| Wi-Fi Provisioning | `0000AAA5-0000-1000-8000-00805F9B34FB` | `WRITE` | Pending pairing phase |
+| OTA Control | `0000AAA6-0000-1000-8000-00805F9B34FB` | `WRITE \| NOTIFY` | Pending pairing phase |
 
-## 2. BLE Advertisement Identification
-- **Advertised local name / prefix** (scaffold assumes `NEXUS-`).
-- **Advertised Service UUIDs** in the primary ADV packet vs Scan Response.
-- **Manufacturer-specific data** (company ID, hardware/firmware version, pairing state flag, device ID/MAC suffix), if any.
+## 2. BLE Advertisement Identification — CONFIRMED (BLE Discovery)
+- **Advertised local name / prefix**: `NEXUS-` (format: `NEXUS-XXXXXX`, matching Phase 3 Stable Device ID `nexus-<6-hex-nic-suffix>`).
+- **Advertised Service UUID**: `0000AAA0-0000-1000-8000-00805F9B34FB`.
+- **Note**: Pairing/encryption, LAN HTTP/mDNS, and HMAC remain pending later firmware phases.
 
 ## 3. BLE Pairing & Device Identity Verification
 - **Link-layer security**: Does firmware require BLE bonding with LE Secure Connections (Numeric Comparison / Passkey / Just Works)?
